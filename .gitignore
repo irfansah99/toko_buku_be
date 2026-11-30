@@ -1,3 +1,4 @@
 # Air configuration
 .air.toml
+.env
 config/air.toml

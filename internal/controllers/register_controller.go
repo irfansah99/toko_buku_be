@@ -31,7 +31,7 @@ func (ctrl *RegisterController) Register(c *gin.Context) {
 		return
 	}
 
-	user, err := ctrl.service.RegisterUser(req)
+	user, err := ctrl.service.RegisterUser(c.Request.Context(), req)
 
 	if err != nil {
 

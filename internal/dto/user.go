@@ -17,3 +17,14 @@ type UserCreateRequest struct {
 	Email    string `json:"email" binding:"required" gorm:"unique;not null"`
 	Password string `json:"password" binding:"required"`
 }
+type UserCreteResponse struct {
+	Username string `json:"username"`
+	Email    string `json:"email"`
+	Token    string `json:"token"`
+}
+type PendingUser struct {
+	Name     string `json:"name"`
+	Username string `json:"username"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
