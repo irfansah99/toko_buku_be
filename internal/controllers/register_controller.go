@@ -60,3 +60,45 @@ func (ctrl *RegisterController) Register(c *gin.Context) {
 		Data:    user,
 	})
 }
+func (ctrl *RegisterController) Verified(c *gin.Context) {
+
+	var req dto.UserVerifRegisterRequest
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusUnprocessableEntity, dto.ErrorResponse{
+			Success: false,
+			Message: "Validation Errors",
+			Errors:  utils.TranslateErrorMessage(err),
+		})
+		return
+	}
+
+	user, err := ctrl.service.Verification(c.Request.Context(), req)
+
+	if err != nil {
+
+		if appErr, ok := err.(*AppErrorpkg.AppError); ok {
+			c.JSON(appErr.Status, dto.ErrorResponse{
+				Success: false,
+				Message: appErr.Message,
+				Code:    appErr.Code,
+				Errors:  appErr.Errors,
+			})
+			return
+		}
+
+		log.Println("ERROR Register:", err)
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{
+			Success: false,
+			Message: "Failed to update user",
+			Code:    "INTERNAL_SERVER_ERROR",
+		})
+		return
+	}
+
+	c.JSON(http.StatusCreated, dto.SuccessResponse{
+		Success: true,
+		Message: "User verified successfully",
+		Data:    user,
+	})
+}

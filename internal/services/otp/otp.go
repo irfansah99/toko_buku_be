@@ -5,11 +5,14 @@ import (
 	"backend-toko-buku/internal/services/email"
 	AppErrorpkg "backend-toko-buku/internal/services/errors"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand"
 	"net/http"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 type otpServiceImpl struct {
@@ -110,26 +113,32 @@ func (s *otpServiceImpl) SendOTP(ctx context.Context, email string, purpose stri
 	return nil
 }
 func (s *otpServiceImpl) VerifyOTP(ctx context.Context, email, otp, purpose string) error {
-
 	key := fmt.Sprintf("otp:%s:%s", purpose, email)
 
 	stored, err := s.cache.Get(ctx, key)
 	if err != nil {
-		return &AppErrorpkg.AppError{
-			Message: "otp not found",
-			Code:    "OTP_NOT_FOUND",
-			Status:  400,
+		if errors.Is(err, redis.Nil) {
+			return &AppErrorpkg.AppError{
+				Message: "otp not found or expired",
+				Code:    "OTP_NOT_FOUND",
+				Status:  http.StatusNotFound,
+			}
 		}
+		return fmt.Errorf("get otp cache failed: %w", err)
 	}
 
 	if stored != otp {
 		return &AppErrorpkg.AppError{
 			Message: "invalid otp",
 			Code:    "INVALID_OTP",
-			Status:  400,
+			Status:  http.StatusBadRequest, // atau http.StatusUnprocessableEntity jika selaras dengan standar proyek
 		}
 	}
-	_ = s.cache.Del(ctx, key)
+
+	if err := s.cache.Del(ctx, key); err != nil {
+		log.Printf("[OtpService][VerifyOTP] delete otp key failed | key=%s | err=%v", key, err)
+	}
+
 	return nil
 }
 func (s *otpServiceImpl) GetOtpTTL(ctx context.Context, email string, purpose string) (int64, error) {

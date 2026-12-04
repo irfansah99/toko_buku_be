@@ -28,3 +28,16 @@ type PendingUser struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
+type UserVerifRegisterRequest struct {
+	Token string `json:"token"`
+	Otp   string `json:"otp" binding:"required,len=6,numeric"`
+}
+type UserResendOtpRequest struct {
+	Id int `json:"id" binding:"required"`
+}
+type GetOtpTTLResponse struct {
+	OtpTTL int64 `json:"otp_ttl"`
+}
+type ResendOTPRequest struct {
+	Token string `json:"token"`
+}

@@ -2,11 +2,14 @@ package auth
 
 import (
 	"backend-toko-buku/internal/dto"
+	"backend-toko-buku/internal/models"
 	"backend-toko-buku/internal/repository"
 	"backend-toko-buku/internal/services/cache"
 	AppErrorpkg "backend-toko-buku/internal/services/errors"
 	"backend-toko-buku/internal/services/hash"
 	"backend-toko-buku/internal/services/otp"
+	"backend-toko-buku/internal/utils"
+	"backend-toko-buku/internal/utils/mappers"
 	"context"
 	"encoding/json"
 	"errors"
@@ -125,6 +128,100 @@ func (s *RegisterService) RegisterUser(ctx context.Context, req dto.UserCreateRe
 		Token:    token,
 		Email:    req.Email,
 		Username: req.Username,
+	}, nil
+}
+func (s *RegisterService) Verification(ctx context.Context, req dto.UserVerifRegisterRequest) (dto.UserResponse, error) {
+	pendingKey := fmt.Sprintf("register:%s", req.Token)
+
+	val, err := s.cache.Get(ctx, pendingKey)
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return dto.UserResponse{}, &AppErrorpkg.AppError{
+				Message: "Token not found",
+				Code:    "TOKEN_NOT_FOUND",
+				Status:  http.StatusNotFound,
+			}
+		}
+		return dto.UserResponse{}, fmt.Errorf("get pending register key failed: %w", err)
+	}
+
+	var pendingUser dto.PendingUser
+	if err := json.Unmarshal([]byte(val), &pendingUser); err != nil {
+		return dto.UserResponse{}, fmt.Errorf("unmarshal pending user failed: %w", err)
+	}
+	if err := s.otp.VerifyOTP(ctx, pendingUser.Email, req.Otp, "register"); err != nil {
+		return dto.UserResponse{}, err
+	}
+	user := models.User{
+		Name:     pendingUser.Name,
+		Username: pendingUser.Username,
+		Email:    pendingUser.Email,
+		Password: pendingUser.Password,
+	}
+
+	emailKey := "register:" + pendingUser.Email
+	cooldownKey := "otp_cooldown:register:" + pendingUser.Email
+
+	if err := s.userRepo.Create(&user); err != nil {
+		if utils.IsDuplicateError(err) {
+			_ = s.cache.Del(ctx, pendingKey)
+			_ = s.cache.Del(ctx, emailKey)
+			return dto.UserResponse{}, &AppErrorpkg.AppError{
+				Message: "username or email already exists",
+				Code:    "DUPLICATE_USER",
+				Status:  http.StatusConflict,
+			}
+		}
+
+		return dto.UserResponse{}, fmt.Errorf("create user failed: %w", err)
+	}
+
+	go func(pKey, eKey, cKey string) {
+		delCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if err := s.cache.Del(delCtx, pKey); err != nil {
+			log.Printf("[RegisterService] delete pending key failed | key=%s | err=%v", pKey, err)
+		}
+		if err := s.cache.Del(delCtx, eKey); err != nil {
+			log.Printf("[RegisterService] delete register email key failed | key=%s | err=%v", eKey, err)
+		}
+		if err := s.cache.Del(delCtx, cKey); err != nil {
+			log.Printf("[RegisterService] delete otp cooldown key failed | key=%s | err=%v", cKey, err)
+		}
+	}(pendingKey, emailKey, cooldownKey)
+
+	return mappers.ToUserResponseDetail(user), nil
+}
+
+func (s *RegisterService) GetTTL(ctx context.Context, req dto.ResendOTPRequest) (dto.GetOtpTTLResponse, error) {
+	pendingKey := fmt.Sprintf("register:%s", req.Token)
+
+	val, err := s.cache.Get(ctx, pendingKey)
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return dto.GetOtpTTLResponse{}, &AppErrorpkg.AppError{
+				Message: "Token not found",
+				Code:    "TOKEN_NOT_FOUND",
+				Status:  http.StatusNotFound,
+			}
+		}
+
+		return dto.GetOtpTTLResponse{}, fmt.Errorf("get pending register failed: %w", err)
+	}
+
+	var user dto.PendingUser
+	if err := json.Unmarshal([]byte(val), &user); err != nil {
+		return dto.GetOtpTTLResponse{}, fmt.Errorf("unmarshal pending user failed: %w", err)
+	}
+
+	ttl, err := s.otp.GetOtpTTL(ctx, user.Email, "register")
+	if err != nil {
+		return dto.GetOtpTTLResponse{}, fmt.Errorf("get otp ttl failed: %w", err)
+	}
+
+	return dto.GetOtpTTLResponse{
+		OtpTTL: ttl,
 	}, nil
 }
 
